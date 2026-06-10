@@ -82,3 +82,14 @@ Bot: @GoshenCraftsbot (8678629467)
 [DROID SDK] Creating new SDK session for 5989118323_-1003734877585
 [DROID SDK] Streaming turn in 58f81ff5-f57a-4041-bbba-a1693252fe6e ...
 [REPLY] 5989118323 @ 工作: 你好！有什么可以帮你的吗？...
+[PHOTO] 5989118323 sent photo, fileId: AgACAgUAAxkBAAPZailsMxVi3qI-2L8JgjwBdJnmvxUAAsUQaxs-plBV7jk1Xh0aYfkBAAMCAAN5AAM7BA
+[PHOTO] Saved to /tmp/tg_photo_1781099567884.jpg (96182 bytes)
+[DROID SDK] Resuming SDK session 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 for 5989118323_5989118323
+[DROID SDK] Streaming turn in 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 ...
+[MEDIA] 5989118323 sent voice: telegram_voice_1781100193716.ogg (15.3KB, audio/ogg)
+(node:21800) ExperimentalWarning: buffer.File is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[ASR] voice transcribed (18 chars)
+[DROID SDK] Streaming turn in 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 ...
+[REMINDER] 1 reminder(s) due
+[REMINDER] Send failed: 400: Bad Request: chat not found

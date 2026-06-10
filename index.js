@@ -27,6 +27,7 @@ const SILICONFLOW_API_KEY = process.env.SILICONFLOW_API_KEY || '';
 const SILICONFLOW_ASR_MODEL = process.env.SILICONFLOW_ASR_MODEL || 'FunAudioLLM/SenseVoiceSmall';
 const SILICONFLOW_ASR_URL = process.env.SILICONFLOW_ASR_URL || 'https://api.siliconflow.cn/v1/audio/transcriptions';
 const ASR_TIMEOUT = parseInt(process.env.ASR_TIMEOUT) || 120000;
+const GROUP_COMM_MODE = process.env.GROUP_COMM_MODE || 'MENTION_ONLY';
 
 const GROUP_CONFIGS = {
   '<GROUP_CHAT_ID_SHORT>': { cwd: '<GROUP_CWD>', label: '家庭' },
@@ -201,7 +202,10 @@ bot.use(async (ctx, next) => {
   refreshBotIdentity(ctx);
   if (!ctx.message) return next();
   if (shouldSkipDuplicate(ctx)) return;
-  if (isTelegramGroup(ctx) && !isDirectedAtThisBot(ctx)) return;
+  if (isTelegramGroup(ctx)) {
+    const s = getUserSession(ctx.from.id, cid(ctx));
+    if (s.groupCommMode === 'MENTION_ONLY' && !isDirectedAtThisBot(ctx)) return;
+  }
   return next();
 });
 
@@ -219,6 +223,7 @@ function loadSessions() {
           useSpec: sess.useSpec || false,
           useMission: sess.useMission || false,
           reasoning: sess.reasoning || null,
+          groupCommMode: sess.groupCommMode || GROUP_COMM_MODE,
         });
       }
       console.log(`[SESSION] Loaded ${userSessions.size} session(s)`);
@@ -233,6 +238,7 @@ function saveSessions() {
       data[key] = {
         sessionId: sess.sessionId, model: sess.model, autoLevel: sess.autoLevel,
         useSpec: sess.useSpec, useMission: sess.useMission, reasoning: sess.reasoning,
+        groupCommMode: sess.groupCommMode,
       };
     }
     fs.writeFileSync(SESSION_FILE, JSON.stringify(data, null, 2));
@@ -245,6 +251,7 @@ function getUserSession(userId, chatId) {
     userSessions.set(key, {
       sessionId: null, model: DROID_MODEL, autoLevel: 'high',
       processing: false, processingSince: null, useSpec: false, useMission: false, reasoning: null,
+      groupCommMode: GROUP_COMM_MODE,
     });
   }
   return userSessions.get(key);
@@ -792,6 +799,31 @@ bot.command('reason', async ctx => {
   s.reasoning=v; saveSessions(); await ctx.reply(`思考深度: ${v}`);
 });
 
+bot.command('groupmode', async ctx => {
+  const uid=ctx.from.id; if (!isAllowed(uid)) return;
+  const s=getUserSession(uid, cid(ctx)), args=ctx.message.text.split(' ').slice(1);
+  if (!isTelegramGroup(ctx)) { await ctx.reply('此命令仅在群聊中可用。'); return; }
+  if (!args.length) {
+    const cur = s.groupCommMode || 'MENTION_ONLY';
+    await ctx.reply('当前群聊响应模式: ' + cur + '\n用法: /groupmode [ALL|MENTION_ONLY]');
+    return;
+  }
+  const mode = args[0].toUpperCase();
+  if (mode !== 'ALL' && mode !== 'MENTION_ONLY') {
+    await ctx.reply('无效模式。可用: ALL, MENTION_ONLY'); return;
+  }
+  s.groupCommMode = mode;
+  const key = getSessionKey(uid, cid(ctx));
+  if (activeSdkSessions.has(key)) {
+    const p = activeSdkSessions.get(key);
+    if (!p.hasExited) p.close();
+    activeSdkSessions.delete(key);
+  }
+  s.sessionId = null;
+  saveSessions();
+  await ctx.reply('群聊响应模式已切换为: ' + mode + '\n会话已清空。');
+});
+
 bot.command('remind', async ctx => {
   const uid=ctx.from.id; if (!isAllowed(uid)) return;
   const chatId=cid(ctx);
@@ -887,6 +919,7 @@ bot.command('status', async ctx => {
     `会话: ${s.sessionId?s.sessionId.slice(0,8)+'...':'新会话'}\n` +
     `Spec: ${s.useSpec?'开':'关'}\nMission: ${s.useMission?'开':'关'}\n` +
     `Reasoning: ${s.reasoning||'默认'}\n超时: ${DROID_TIMEOUT/1000}s\n` +
+    `群聊模式: ${s.groupCommMode||'MENTION_ONLY'}\n` +
     `提醒数: ${getChatReminders(chatId).length}\n` +
     `处理中: ${s.processing?'是':'否'}`
   );
@@ -986,7 +1019,7 @@ bot.command('help', async ctx => {
     `对话:\n  /ask <内容> - 群聊/私聊提问\n  /droid <内容> - /ask 别名\n  /new - 清空会话\n  /session - 会话信息\n  /stop - 停止任务\n\n`+
     `模型:\n  /model [名称] - 切换模型\n  /tools - 可用工具\n  /version - Droid版本\n\n`+
     `执行:\n  /auto [等级] - 权限(low/medium/high)\n  /timeout <秒> - 超时\n  /status - 完整状态\n\n`+
-    `高级:\n  /spec [on|off] - 规格模式\n  /mission [on|off] - 多Agent模式\n  /reason [等级] - 思考深度\n\n`+
+    `高级:\n  /spec [on|off] - 规格模式\n  /mission [on|off] - 多Agent模式\n  /reason [等级] - 思考深度\n  /groupmode [ALL|MENTION_ONLY] - 群聊响应模式\n\n`+
     `提醒:\n  /remind <时间> <内容>\n  /list - 查看提醒\n  /delete <ID|序号>\n\n`+
     `MCP:\n  /mcp list - 查看 MCP\n  /mcp add <名> <地址> - 添加\n  /mcp remove <名> - 删除\n\n`+
     `Skills/插件:\n  /skill list - 查看 Skills\n  /plugin list - 查看插件\n\n`+
@@ -1450,6 +1483,7 @@ const TELEGRAM_COMMANDS = [
   { command: 'spec', description: '切换 Spec 模式' },
   { command: 'mission', description: '切换 Mission 模式' },
   { command: 'reason', description: '调整思考深度' },
+  { command: 'groupmode', description: '切换群聊响应模式' },
   { command: 'remind', description: '添加提醒' },
   { command: 'list', description: '查看提醒' },
   { command: 'delete', description: '删除提醒' },
