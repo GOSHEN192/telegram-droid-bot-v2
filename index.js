@@ -34,9 +34,10 @@ const GROUP_CONFIGS = {
   '<GROUP_CHAT_ID>': { cwd: '<GROUP_CWD>', label: '家庭' },
 };
 const PRIVATE_CWD = process.env.DROID_CWD || '/home/qinc';
+const BOT_INSTANCE_NAME = process.env.BOT_INSTANCE_NAME || 'default';
 
-const SESSION_FILE = path.join(__dirname, 'sessions.json');
-const REMINDER_FILE = path.join(__dirname, 'reminders.json');
+const SESSION_FILE = process.env.SESSION_FILE || path.join(__dirname, 'sessions.json');
+const REMINDER_FILE = process.env.REMINDER_FILE || path.join(__dirname, 'reminders.json');
 
 const CUSTOM_MODELS = {
   'minimax': 'custom:minimax-m3',
@@ -211,6 +212,11 @@ bot.use(async (ctx, next) => {
 
 // ==================== 持久化 ====================
 
+function ensureParentDir(filePath) {
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+}
+
 function loadSessions() {
   try {
     if (fs.existsSync(SESSION_FILE)) {
@@ -233,6 +239,7 @@ function loadSessions() {
 
 function saveSessions() {
   try {
+    ensureParentDir(SESSION_FILE);
     const data = {};
     for (const [key, sess] of userSessions) {
       data[key] = {
@@ -285,6 +292,7 @@ function loadReminders() {
 }
 function saveReminders() {
   try {
+    ensureParentDir(REMINDER_FILE);
     const tmp = REMINDER_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(reminders, null, 2));
     fs.renameSync(tmp, REMINDER_FILE);
@@ -1495,9 +1503,12 @@ const TELEGRAM_COMMANDS = [
 console.log('='.repeat(50));
 console.log('Telegram + Droid Bot (SDK version)');
 console.log('='.repeat(50));
+console.log(`Instance: ${BOT_INSTANCE_NAME}`);
 console.log(`Model: ${DROID_MODEL}`);
 console.log(`Droid: SDK Managed via PATH (${process.env.PATH.split(':')[0]})`);
 console.log(`Private CWD: ${PRIVATE_CWD}`);
+console.log(`Session file: ${SESSION_FILE}`);
+console.log(`Reminder file: ${REMINDER_FILE}`);
 for (const [k,v] of Object.entries(GROUP_CONFIGS)) {
   console.log(`Group ${k} -> ${v.cwd} (${v.label})`);
 }
