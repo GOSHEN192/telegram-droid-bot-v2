@@ -1,0 +1,24 @@
+[
+  {
+    "id": "<REMINDER_ID>",
+    "chatId": "<GROUP_CHAT_ID>",
+    "time": "22:40",
+    "text": "<REMINDER_TEXT>",
+    "type": "daily",
+    "exec": false,
+    "day": null,
+    "createdAt": 0,
+    "lastFiredAt": 0
+  },
+  {
+    "id": "<REMINDER_ID>",
+    "chatId": "<CHAT_ID>",
+    "time": "<DATE> 08:00",
+    "text": "<REMINDER_TEXT>",
+    "type": "once",
+    "exec": false,
+    "day": null,
+    "createdAt": 0,
+    "lastFiredAt": null
+  }
+]

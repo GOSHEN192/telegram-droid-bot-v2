@@ -1,0 +1,11 @@
+[SESSION] Loaded 0 session(s) from file
+==================================================
+Telegram + Droid CLI Bot
+==================================================
+Model: custom:minimax-m2.7
+Droid: /root/.local/bin/droid
+CWD: /root
+Timeout: 120s
+Allowed Users: All
+==================================================
+[FAILED] 409: Conflict: terminated by other getUpdates request; make sure that only one bot instance is running

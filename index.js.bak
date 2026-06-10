@@ -1,0 +1,659 @@
+const { Telegraf } = require('telegraf');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+// 配置
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+const ALLOWED_USERS = process.env.ALLOWED_USERS
+  ? process.env.ALLOWED_USERS.split(',').map(id => parseInt(id.trim()))
+  : null;
+const DEFAULT_REMINDER_USER = process.env.DEFAULT_REMINDER_USER
+  ? parseInt(process.env.DEFAULT_REMINDER_USER)
+  : null;
+const DROID_MODEL = process.env.DROID_MODEL || 'custom:minimax-m2.7';
+const DROID_PATH = process.env.DROID_PATH || '/root/.local/bin/droid';
+const DROID_CWD = process.env.DROID_CWD || '/root';
+let DROID_TIMEOUT = parseInt(process.env.DROID_TIMEOUT) || 120000;
+
+// 会话持久化文件
+const SESSION_FILE = path.join(__dirname, 'sessions.json');
+
+// 提醒持久化文件
+const REMINDER_FILE = path.join(__dirname, 'reminders.json');
+
+// 提醒数据结构: { id, userId, time, text, createdAt, type: 'once'|'daily' }
+// type: once = 一次性提醒, daily = 每天定时提醒
+
+// 可用模型列表 (custom 开头用你自己的 API key，其他走 Factory 配额)
+const CUSTOM_MODELS = {
+  'minimax': 'custom:minimax-m2.7',
+  'glm4': 'custom:glm-4.7',
+  'glm5': 'custom:glm-5.1',
+  'xfyun': 'custom:astron-code-latest',
+};
+const BUILTIN_MODELS = {
+  'claude-opus': 'claude-opus-4-6',
+  'claude-opus-fast': 'claude-opus-4-6-fast',
+  'claude-sonnet': 'claude-sonnet-4-6',
+  'claude-haiku': 'claude-haiku-4-5-20251001',
+  'gpt54': 'gpt-5.4',
+  'gpt54-fast': 'gpt-5.4-fast',
+  'gpt54-mini': 'gpt-5.4-mini',
+  'gpt53-codex': 'gpt-5.3-codex',
+  'gpt53-codex-fast': 'gpt-5.3-codex-fast',
+  'gpt52': 'gpt-5.2',
+  'gpt52-codex': 'gpt-5.2-codex',
+  'gemini-pro': 'gemini-3.1-pro-preview',
+  'gemini-flash': 'gemini-3-flash-preview',
+  'glm5-builtin': 'glm-5.1',
+  'kimi': 'kimi-k2.5',
+  'minimax-builtin': 'minimax-m2.7',
+};
+const ALL_MODELS = { ...CUSTOM_MODELS, ...BUILTIN_MODELS };
+
+// 初始化 bot
+const bot = new Telegraf(TELEGRAM_BOT_TOKEN);
+
+// 用户会话: userId -> { sessionId, model, autoLevel, processing }
+const userSessions = new Map();
+
+// 从文件加载会话数据
+function loadSessions() {
+  try {
+    if (fs.existsSync(SESSION_FILE)) {
+      const data = JSON.parse(fs.readFileSync(SESSION_FILE, 'utf8'));
+      for (const [userId, sess] of Object.entries(data)) {
+        userSessions.set(parseInt(userId), {
+          ...sess,
+          processing: false,
+        });
+      }
+      console.log(`[SESSION] Loaded ${userSessions.size} session(s) from file`);
+    }
+  } catch (e) {
+    console.error('[SESSION] Failed to load sessions:', e.message);
+  }
+}
+
+// 保存会话数据到文件
+function saveSessions() {
+  try {
+    const data = {};
+    for (const [userId, sess] of userSessions) {
+      data[userId] = {
+        sessionId: sess.sessionId,
+        model: sess.model,
+        autoLevel: sess.autoLevel,
+      };
+    }
+    fs.writeFileSync(SESSION_FILE, JSON.stringify(data, null, 2));
+  } catch (e) {
+    console.error('[SESSION] Failed to save sessions:', e.message);
+  }
+}
+
+function getUserSession(userId) {
+  if (!userSessions.has(userId)) {
+    userSessions.set(userId, {
+      sessionId: null,
+      model: DROID_MODEL,
+      autoLevel: 'high',
+      processing: false,
+    });
+  }
+  return userSessions.get(userId);
+}
+
+// 启动时加载持久化的会话
+loadSessions();
+
+// ==================== 提醒功能 ====================
+
+// 提醒列表: in-memory
+let reminders = [];
+
+// 从文件加载提醒
+function loadReminders() {
+  try {
+    if (fs.existsSync(REMINDER_FILE)) {
+      reminders = JSON.parse(fs.readFileSync(REMINDER_FILE, 'utf8'));
+      console.log(`[REMINDER] Loaded ${reminders.length} reminder(s) from file`);
+    }
+  } catch (e) {
+    console.error('[REMINDER] Failed to load reminders:', e.message);
+    reminders = [];
+  }
+}
+
+// 保存提醒到文件
+function saveReminders() {
+  try {
+    fs.writeFileSync(REMINDER_FILE, JSON.stringify(reminders, null, 2));
+  } catch (e) {
+    console.error('[REMINDER] Failed to save reminders:', e.message);
+  }
+}
+
+// 添加提醒
+function addReminder(userId, time, text, type = 'once') {
+  const reminder = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    userId,
+    time,       // 格式: "HH:MM" 或 "YYYY-MM-DD HH:MM"
+    text,
+    type,      // 'once' = 一次性, 'daily' = 每天
+    createdAt: Date.now(),
+  };
+  reminders.push(reminder);
+  saveReminders();
+  return reminder;
+}
+
+// 删除提醒
+function deleteReminder(id) {
+  const index = reminders.findIndex(r => r.id === id);
+  if (index !== -1) {
+    reminders.splice(index, 1);
+    saveReminders();
+    return true;
+  }
+  return false;
+}
+
+// 获取用户的提醒列表
+function getUserReminders(userId) {
+  return reminders.filter(r => r.userId === userId);
+}
+
+// 检查提醒是否到期，返回到期提醒列表
+function checkDueReminders() {
+  const now = new Date();
+  const currentTime = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+  const currentDate = now.toISOString().slice(0, 10); // "YYYY-MM-DD"
+
+  const due = [];
+
+  for (const reminder of reminders) {
+    let isDue = false;
+
+    if (reminder.type === 'daily') {
+      // 每天提醒：时间到了就触发
+      if (reminder.time === currentTime) {
+        isDue = true;
+      }
+    } else if (reminder.type === 'once') {
+      // 一次性提醒：日期和时间都到了才触发
+      if (reminder.time.startsWith(currentDate) && reminder.time.slice(11) === currentTime) {
+        isDue = true;
+      }
+    }
+
+    if (isDue) {
+      due.push(reminder);
+    }
+  }
+
+  return due;
+}
+
+// 启动时加载提醒
+loadReminders();
+
+// 每分钟检查提醒是否到期
+const REMINDER_CHECK_INTERVAL = 60 * 1000;
+setInterval(async () => {
+  try {
+    const due = checkDueReminders();
+    for (const reminder of due) {
+      // 找到对应的用户发送提醒
+      const targetUser = reminder.userId || DEFAULT_REMINDER_USER;
+      if (!targetUser) continue;
+      try {
+        await bot.telegram.sendMessage(targetUser, `⏰ 提醒: ${reminder.text}`);
+        console.log(`[REMINDER] Sent to user ${targetUser}: ${reminder.text}`);
+      } catch (e) {
+        console.error(`[REMINDER] Failed to send to ${targetUser}:`, e.message);
+      }
+      // 一次性提醒发送后删除
+      if (reminder.type === 'once') {
+        deleteReminder(reminder.id);
+      }
+    }
+  } catch (e) {
+    console.error('[REMINDER] Check error:', e.message);
+  }
+}, REMINDER_CHECK_INTERVAL);
+console.log(`[REMINDER] Checker started (every ${REMINDER_CHECK_INTERVAL / 1000}s)`);
+
+function isAllowed(userId) {
+  if (!ALLOWED_USERS) return true;
+  return ALLOWED_USERS.includes(userId);
+}
+
+// 底层执行 droid exec
+function execDroid(prompt, session, useFork = false) {
+  return new Promise((resolve, reject) => {
+    const args = ['exec', '-m', session.model, '--auto', session.autoLevel, '-o', 'json'];
+
+    if (useFork && session.sessionId) {
+      args.push('--fork', session.sessionId);
+    } else if (session.sessionId) {
+      args.push('-s', session.sessionId);
+    }
+
+    args.push(prompt);
+
+    console.log(`[DROID] Calling: ${DROID_PATH} ${args.join(' ')}`);
+
+    const env = {
+      ...process.env,
+      PATH: '/root/.local/bin:/usr/local/go/bin:/root/.nvm/versions/node/v22.22.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      HOME: '/root',
+    };
+
+    const proc = spawn(DROID_PATH, args, {
+      cwd: DROID_CWD,
+      env,
+      timeout: DROID_TIMEOUT,
+      maxBuffer: 1024 * 1024 * 10,
+    });
+
+    let stdout = '';
+    let stderr = '';
+
+    proc.stdout.on('data', (data) => {
+      stdout += data.toString();
+    });
+
+    proc.stderr.on('data', (data) => {
+      stderr += data.toString();
+    });
+
+    proc.on('close', (code) => {
+      resolve({ code, stdout: stdout.trim(), stderr: stderr.trim() });
+    });
+
+    proc.on('error', (err) => {
+      reject(err);
+    });
+  });
+}
+
+// 判断是否为 session 损坏类错误（API 403、上游故障等写入 session 历史的错误）
+function isSessionCorrupted(stdout, stderr) {
+  try {
+    const json = JSON.parse(stdout);
+    if (json.is_error) {
+      const result = (json.result || '').toLowerCase();
+      if (result.includes('byok error') || result.includes('403') ||
+          result.includes('forbidden') || result.includes('upstream error')) {
+        return true;
+      }
+    }
+  } catch (e) {}
+  return false;
+}
+
+// 调用 droid exec（带自动恢复：session 损坏时 fork 到新 session，保留对话历史）
+async function callDroid(prompt, session) {
+  // 第一次尝试：用当前 session 正常调用
+  let result = await execDroid(prompt, session);
+
+  if (result.code !== 0 && session.sessionId && isSessionCorrupted(result.stdout, result.stderr)) {
+    // session 损坏了 → fork 到新 session（复制历史，在新分支继续）
+    const oldSessionId = session.sessionId;
+    console.log(`[DROID] Session corrupted (${oldSessionId}), forking to new session...`);
+
+    result = await execDroid(prompt, session, true);
+
+    if (result.code === 0) {
+      console.log(`[DROID] Fork recovery succeeded (old: ${oldSessionId})`);
+    } else if (isSessionCorrupted(result.stdout, result.stderr)) {
+      // fork 也失败了（可能是 API 本身挂了，不是 session 的问题）→ 清空 session 再试最后一次
+      console.log(`[DROID] Fork also failed, API may be down. Retrying with fresh session...`);
+      session.sessionId = null;
+      saveSessions();
+      result = await execDroid(prompt, session);
+    }
+  }
+
+  // 最终处理结果
+  if (result.code === 0) {
+    return { stdout: result.stdout, stderr: result.stderr };
+  }
+
+  // 提取可读的错误信息
+  let errMsg = result.stderr.trim() || `Process exited with code ${result.code}`;
+  try {
+    const json = JSON.parse(result.stdout);
+    if (json.is_error && json.result) {
+      errMsg = json.result.trim().slice(0, 500);
+    }
+  } catch (e) {}
+
+  throw new Error(errMsg);
+}
+
+// 从 JSON 输出中解析 session_id 和回复内容
+function parseDroidOutput(rawOutput) {
+  // 尝试解析 JSON（droid exec -o json 返回单行 JSON）
+  try {
+    const json = JSON.parse(rawOutput);
+    const result = (json.result || '').trim();
+    // 清理 thinking 标签
+    const cleaned = result
+      .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+      .replace(/<think[\s\S]*?<\/think>/gi, '')
+      .trim();
+    return {
+      text: cleaned || '（Droid 没有返回内容）',
+      sessionId: json.session_id || null,
+      isError: json.is_error || false,
+    };
+  } catch (e) {
+    // JSON 解析失败，降级为纯文本处理
+    const cleaned = rawOutput
+      .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+      .replace(/<think[\s\S]*?<\/think>/gi, '')
+      .trim();
+    return {
+      text: cleaned || '（Droid 没有返回内容）',
+      sessionId: null,
+      isError: false,
+    };
+  }
+}
+
+// ==================== 命令处理（必须注册在 bot.on('text') 之前） ====================
+
+// /new - 清空会话
+bot.command('new', async (ctx) => {
+  const userId = ctx.from.id;
+  if (!isAllowed(userId)) return;
+  const session = getUserSession(userId);
+  session.sessionId = null;
+  saveSessions();
+  await ctx.reply('会话已清空，开始新对话。');
+  console.log(`[NEW] User ${userId} cleared session`);
+});
+
+// /model - 查看/切换模型
+bot.command('model', async (ctx) => {
+  const userId = ctx.from.id;
+  if (!isAllowed(userId)) return;
+  const session = getUserSession(userId);
+  const args = ctx.message.text.split(' ').slice(1);
+
+  if (args.length === 0) {
+    const customList = Object.entries(CUSTOM_MODELS)
+      .map(([key, id]) => `  ${key} ${id === session.model ? '✅' : ''}`)
+      .join('\n');
+    const builtinList = Object.entries(BUILTIN_MODELS)
+      .map(([key, id]) => `  ${key} ${id === session.model ? '✅' : ''}`)
+      .join('\n');
+    await ctx.reply(
+      `当前模型: ${session.model}\n\n` +
+      `自定义模型(你的API key):\n${customList}\n\n` +
+      `内置模型(Factory配额):\n${builtinList}\n\n` +
+      `用法: /model <名称>`
+    );
+    return;
+  }
+
+  const modelName = args[0].toLowerCase();
+  if (ALL_MODELS[modelName]) {
+    session.sessionId = null;
+    session.model = ALL_MODELS[modelName];
+    saveSessions();
+    const isCustom = modelName in CUSTOM_MODELS;
+    await ctx.reply(
+      `已切换到: ${modelName} (${session.model})\n` +
+      `类型: ${isCustom ? '自定义(你的API)' : '内置(Factory配额)'}\n` +
+      `会话已清空。`
+    );
+    console.log(`[MODEL] User ${userId} switched to ${session.model}`);
+  } else {
+    await ctx.reply(`未知模型: ${modelName}\n可用: ${Object.keys(ALL_MODELS).join(', ')}`);
+  }
+});
+
+// /auto - 切换权限等级
+bot.command('auto', async (ctx) => {
+  const userId = ctx.from.id;
+  if (!isAllowed(userId)) return;
+  const session = getUserSession(userId);
+  const args = ctx.message.text.split(' ').slice(1);
+
+  if (args.length === 0) {
+    await ctx.reply(
+      `当前权限: ${session.autoLevel}\n\n` +
+      `可用等级:\n` +
+      `  low - 只读+基础文件操作\n` +
+      `  medium - 开发操作(安装包、git commit等)\n` +
+      `  high - 生产操作(部署、git push等)\n\n` +
+      `用法: /auto <low|medium|high>`
+    );
+    return;
+  }
+
+  const level = args[0].toLowerCase();
+  if (['low', 'medium', 'high'].includes(level)) {
+    session.autoLevel = level;
+    await ctx.reply(`权限已切换到: ${level}`);
+    console.log(`[AUTO] User ${userId} set auto level to ${level}`);
+  } else {
+    await ctx.reply(`未知等级: ${level}\n可用: low, medium, high`);
+  }
+});
+
+// /session - 查看会话信息
+bot.command('session', async (ctx) => {
+  const userId = ctx.from.id;
+  if (!isAllowed(userId)) return;
+  const session = getUserSession(userId);
+  await ctx.reply(
+    `会话信息:\n` +
+    `Session ID: ${session.sessionId || '无(新会话)'}\n` +
+    `模型: ${session.model}\n` +
+    `权限: ${session.autoLevel}\n` +
+    `处理中: ${session.processing ? '是' : '否'}`
+  );
+});
+
+// /timeout - 设置超时
+bot.command('timeout', async (ctx) => {
+  const userId = ctx.from.id;
+  if (!isAllowed(userId)) return;
+  const args = ctx.message.text.split(' ').slice(1);
+
+  if (args.length === 0) {
+    await ctx.reply(`当前超时: ${DROID_TIMEOUT / 1000}秒\n用法: /timeout <秒数>`);
+    return;
+  }
+
+  const seconds = parseInt(args[0]);
+  if (isNaN(seconds) || seconds < 10 || seconds > 600) {
+    await ctx.reply('超时范围: 10-600秒');
+    return;
+  }
+
+  process.env.DROID_TIMEOUT = (seconds * 1000).toString();
+  DROID_TIMEOUT = seconds * 1000;
+  await ctx.reply(`超时已设置为: ${seconds}秒`);
+  console.log(`[TIMEOUT] Set to ${seconds}s`);
+});
+
+// /tools - 列出可用工具
+bot.command('tools', async (ctx) => {
+  const userId = ctx.from.id;
+  if (!isAllowed(userId)) return;
+  const session = getUserSession(userId);
+
+  await ctx.reply('正在查询可用工具...');
+
+  try {
+    const env = {
+      ...process.env,
+      PATH: '/root/.local/bin:/usr/local/go/bin:/root/.nvm/versions/node/v22.22.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+      HOME: '/root',
+    };
+    const proc = spawn(DROID_PATH, ['exec', '-m', session.model, '--list-tools'], {
+      cwd: DROID_CWD,
+      env,
+      timeout: 15000,
+    });
+
+    let output = '';
+    proc.stdout.on('data', (data) => { output += data.toString(); });
+    proc.stderr.on('data', (data) => { output += data.toString(); });
+
+    proc.on('close', async (code) => {
+      if (output.trim()) {
+        const tools = output.trim().slice(0, 4000);
+        await ctx.reply(`可用工具:\n${tools}`);
+      } else {
+        await ctx.reply('无法获取工具列表');
+      }
+    });
+  } catch (error) {
+    await ctx.reply(`查询失败: ${error.message}`);
+  }
+});
+
+// /status - 查看完整状态
+bot.command('status', async (ctx) => {
+  const userId = ctx.from.id;
+  if (!isAllowed(userId)) return;
+  const session = getUserSession(userId);
+  await ctx.reply(
+    `📊 状态:\n` +
+    `模型: ${session.model}\n` +
+    `权限: ${session.autoLevel}\n` +
+    `会话: ${session.sessionId || '新会话'}\n` +
+    `超时: ${DROID_TIMEOUT / 1000}秒\n` +
+    `工作目录: ${DROID_CWD}\n` +
+    `处理中: ${session.processing ? '是' : '否'}`
+  );
+});
+
+// /help - 帮助
+bot.command('help', async (ctx) => {
+  await ctx.reply(
+    `📖 命令列表:\n\n` +
+    `对话控制:\n` +
+    `  /new - 清空会话\n` +
+    `  /session - 查看会话信息\n\n` +
+    `模型控制:\n` +
+    `  /model - 查看/切换模型\n` +
+    `  /tools - 查看可用工具\n\n` +
+    `执行控制:\n` +
+    `  /auto - 查看/切换权限(low/medium/high)\n` +
+    `  /timeout <秒> - 设置超时\n` +
+    `  /status - 查看完整状态\n\n` +
+    `自定义模型(你的API key):\n` +
+    `  ${Object.keys(CUSTOM_MODELS).join(', ')}\n\n` +
+    `内置模型(Factory配额):\n` +
+    `  ${Object.keys(BUILTIN_MODELS).join(', ')}`
+  );
+});
+
+// /start - Telegram 入口
+bot.command('start', async (ctx) => {
+  await ctx.reply(
+    `👋 欢迎使用 Droid CLI Bot!\n\n` +
+    `直接发消息即可对话，通过命令控制模型和权限。\n\n` +
+    `输入 /help 查看所有命令。`
+  );
+});
+
+// ==================== 消息处理（注册在命令之后） ====================
+
+bot.on('text', async (ctx) => {
+  const userId = ctx.from.id;
+  const messageText = ctx.message.text;
+
+  if (!isAllowed(userId)) {
+    console.log(`[DENIED] User ${userId} tried to access`);
+    return;
+  }
+
+  const session = getUserSession(userId);
+
+  if (session.processing) {
+    await ctx.reply('⏳ 上一个请求还在处理中，请稍等...');
+    return;
+  }
+
+  console.log(`[MSG] User ${userId} (${ctx.from.username || 'unknown'}): ${messageText}`);
+
+  session.processing = true;
+
+  try {
+    await ctx.sendChatAction('typing');
+
+    const typingInterval = setInterval(() => {
+      ctx.sendChatAction('typing').catch(() => {});
+    }, 5000);
+
+    const { stdout } = await callDroid(messageText, session);
+
+    clearInterval(typingInterval);
+
+    const parsed = parseDroidOutput(stdout);
+
+    // 保存 session ID 以便后续消息延续上下文
+    if (parsed.sessionId) {
+      session.sessionId = parsed.sessionId;
+      saveSessions();
+      console.log(`[SESSION] Updated session for user ${userId}: ${parsed.sessionId}`);
+    }
+
+    const reply = parsed.text;
+
+    if (reply.length > 4000) {
+      const chunks = [];
+      for (let i = 0; i < reply.length; i += 4000) {
+        chunks.push(reply.slice(i, i + 4000));
+      }
+      for (const chunk of chunks) {
+        await ctx.reply(chunk);
+      }
+    } else {
+      await ctx.reply(reply);
+    }
+
+    console.log(`[REPLY] To ${userId}: ${reply.slice(0, 100)}...`);
+
+  } catch (error) {
+    console.error('[ERROR]', error.message);
+    await ctx.reply(`出错了: ${error.message.slice(0, 500)}`);
+  } finally {
+    session.processing = false;
+  }
+});
+
+bot.catch((err, ctx) => {
+  console.error('[BOT ERROR]', err);
+});
+
+// 启动
+console.log('='.repeat(50));
+console.log('Telegram + Droid CLI Bot');
+console.log('='.repeat(50));
+console.log(`Model: ${DROID_MODEL}`);
+console.log(`Droid: ${DROID_PATH}`);
+console.log(`CWD: ${DROID_CWD}`);
+console.log(`Timeout: ${DROID_TIMEOUT / 1000}s`);
+console.log(`Allowed Users: ${ALLOWED_USERS ? ALLOWED_USERS.join(', ') : 'All'}`);
+console.log('='.repeat(50));
+
+bot.launch().then(() => {
+  console.log('[STARTED] Bot is running...');
+}).catch((err) => {
+  console.error('[FAILED]', err.message);
+  process.exit(1);
+});
+
+process.once('SIGINT', () => bot.stop('SIGINT'));
+process.once('SIGTERM', () => bot.stop('SIGTERM'));

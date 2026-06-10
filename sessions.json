@@ -1,0 +1,18 @@
+{
+  "<CHAT_ID>_<CHAT_ID>": {
+    "sessionId": "<SESSION_ID>",
+    "model": "custom:minimax-m2.7",
+    "autoLevel": "high",
+    "useSpec": false,
+    "useMission": false,
+    "reasoning": null
+  },
+  "<CHAT_ID>_<GROUP_CHAT_ID>": {
+    "sessionId": "<SESSION_ID>",
+    "model": "custom:minimax-m2.7",
+    "autoLevel": "high",
+    "useSpec": false,
+    "useMission": false,
+    "reasoning": null
+  }
+}
