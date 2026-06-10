@@ -7,6 +7,7 @@
     "start": "node index.js"
   },
   "dependencies": {
+    "@factory/droid-sdk": "^0.6.0",
     "telegraf": "^4.16.0"
   }
 }
