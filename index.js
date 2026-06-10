@@ -93,6 +93,10 @@ const bot = new Telegraf(TELEGRAM_BOT_TOKEN, { handlerTimeout: Infinity });
 const userSessions = new Map();
 // This map holds the active SDK `Session` instances
 const activeSdkSessions = new Map();
+let BOT_USERNAME = (process.env.TELEGRAM_BOT_USERNAME || '').replace(/^@/, '').toLowerCase();
+let BOT_ID = process.env.TELEGRAM_BOT_ID ? Number(process.env.TELEGRAM_BOT_ID) : null;
+const processedMessages = new Map();
+const MESSAGE_DEDUP_MS = 60 * 1000;
 
 // ==================== 上下文感知 ====================
 
@@ -114,6 +118,92 @@ function getLabelForChat(chatId) {
   const cfg = GROUP_CONFIGS[String(chatId)];
   return cfg ? cfg.label : '工作';
 }
+
+function isTelegramGroup(ctx) {
+  return ['group', 'supergroup'].includes(ctx.chat?.type);
+}
+
+function refreshBotIdentity(ctx) {
+  const info = ctx?.botInfo || bot.botInfo;
+  if (info?.username) BOT_USERNAME = info.username.toLowerCase();
+  if (info?.id) BOT_ID = info.id;
+}
+
+function messageText(ctx) {
+  return ctx.message?.text || ctx.message?.caption || '';
+}
+
+function extractMentions(text) {
+  const mentions = [];
+  const pattern = /@([a-zA-Z0-9_]{5,32})/g;
+  let match;
+  while ((match = pattern.exec(text || '')) !== null) {
+    mentions.push(match[1].toLowerCase());
+  }
+  return mentions;
+}
+
+function isReplyToThisBot(ctx) {
+  const from = ctx.message?.reply_to_message?.from;
+  return Boolean(BOT_ID && from?.id === BOT_ID);
+}
+
+function isDirectedAtThisBot(ctx) {
+  refreshBotIdentity(ctx);
+  if (!isTelegramGroup(ctx)) return true;
+  if (ctx.from?.is_bot) return false;
+  if (isReplyToThisBot(ctx)) return true;
+  if (!BOT_USERNAME) return false;
+
+  const mentions = extractMentions(messageText(ctx));
+  if (!mentions.length) return false;
+  return mentions[0] === BOT_USERNAME;
+}
+
+function stripBotAddressing(text) {
+  if (!text || !BOT_USERNAME) return text || '';
+  const escaped = BOT_USERNAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return text
+    .replace(new RegExp(`@${escaped}\\b`, 'ig'), '')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+function stripCommandAddressing(text, commandNames) {
+  const names = commandNames.join('|');
+  const pattern = new RegExp(`^\\/(${names})(?:@${BOT_USERNAME || '[A-Za-z0-9_]+'})?\\s*`, 'i');
+  return stripBotAddressing(String(text || '').replace(pattern, ''));
+}
+
+function shouldSkipDuplicate(ctx) {
+  const messageId = ctx.message?.message_id;
+  const chatId = ctx.chat?.id;
+  if (!messageId || !chatId) return false;
+
+  const now = Date.now();
+  for (const [key, seenAt] of processedMessages.entries()) {
+    if (now - seenAt > MESSAGE_DEDUP_MS) processedMessages.delete(key);
+  }
+
+  const key = `${chatId}:${messageId}`;
+  if (processedMessages.has(key)) return true;
+  processedMessages.set(key, now);
+  return false;
+}
+
+function buildContextNote(chatId) {
+  const base = `[系统: 当前会话 chatId=${chatId} (${getLabelForChat(chatId)})；调用 remind-cli 时请加 --json；提醒类型默认规则：除非用户明确说了"每天/每周/每月"等周期词，否则一律用 --type once（一次性），不要猜测]`;
+  if (!String(chatId).startsWith('-')) return base;
+  return `${base}\n[群聊协作规则: 当前在多 Bot 群聊中。只回应明确给 Droid 的任务；不要主动评价或接续其他 bot 的输出；如果任务明显属于其他 bot，请用一句话说明应找对应 bot。]`;
+}
+
+bot.use(async (ctx, next) => {
+  refreshBotIdentity(ctx);
+  if (!ctx.message) return next();
+  if (shouldSkipDuplicate(ctx)) return;
+  if (isTelegramGroup(ctx) && !isDirectedAtThisBot(ctx)) return;
+  return next();
+});
 
 // ==================== 持久化 ====================
 
@@ -889,21 +979,23 @@ bot.command('plugin', async ctx => {
 });
 
 bot.command('help', async ctx => {
+  const uid=ctx.from.id; if (!isAllowed(uid)) return;
   const label = getLabelForChat(cid(ctx));
   await ctx.reply(
     `命令 (${label}):\n\n`+
-    `对话:\n  /new - 清空会话\n  /session - 会话信息\n  /stop - 停止任务\n\n`+
+    `对话:\n  /ask <内容> - 群聊/私聊提问\n  /droid <内容> - /ask 别名\n  /new - 清空会话\n  /session - 会话信息\n  /stop - 停止任务\n\n`+
     `模型:\n  /model [名称] - 切换模型\n  /tools - 可用工具\n  /version - Droid版本\n\n`+
     `执行:\n  /auto [等级] - 权限(low/medium/high)\n  /timeout <秒> - 超时\n  /status - 完整状态\n\n`+
     `高级:\n  /spec [on|off] - 规格模式\n  /mission [on|off] - 多Agent模式\n  /reason [等级] - 思考深度\n\n`+
     `提醒:\n  /remind <时间> <内容>\n  /list - 查看提醒\n  /delete <ID|序号>\n\n`+
     `MCP:\n  /mcp list - 查看 MCP\n  /mcp add <名> <地址> - 添加\n  /mcp remove <名> - 删除\n\n`+
     `Skills/插件:\n  /skill list - 查看 Skills\n  /plugin list - 查看插件\n\n`+
-    `多模态:\n  直接发图片、语音、音频、视频、文件即可处理`
+    `多模态:\n  私聊直接发图片、语音、音频、视频、文件即可处理\n  群聊建议用 /ask@${BOT_USERNAME || '本bot'} <内容> 或回复本 bot 的消息\n  如需普通 @ 唤醒，请在 BotFather 关闭 Privacy Mode`
   );
 });
 
 bot.command('start', async ctx => {
+  const uid=ctx.from.id; if (!isAllowed(uid)) return;
   const label = getLabelForChat(cid(ctx));
   await ctx.reply(`欢迎使用 Droid Bot!\n\n当前上下文: ${label}\n直接发消息即可对话。\n/help 查看命令。`);
 });
@@ -1039,13 +1131,13 @@ async function handlePhoto(ctx) {
     fs.writeFileSync(tmpPath, imageBuffer);
     console.log(`[PHOTO] Saved to ${tmpPath} (${imageBuffer.length} bytes)`);
 
-    const caption = ctx.message.caption || '';
+    const caption = stripBotAddressing(ctx.message.caption || '');
     let prompt = `[图片已保存到: ${tmpPath}]\n`;
     if (caption) prompt = caption + '\n' + prompt;
     prompt += `\n[图片处理规则]：\n- 如果需要分析图片内容，请使用: mmx vision --file ${tmpPath}\n- 如果需要上传到电商网站，请按照 AGENTS.md 中的「电商产品图片上传」规则执行`;
 
     const cwd=getCwdForChat(chatId);
-    const ctxNote=`[系统: 当前会话 chatId=${chatId} (${getLabelForChat(chatId)})；调用 remind-cli 时请加 --json；提醒类型默认规则：除非用户明确说了"每天/每周/每月"等周期词，否则一律用 --type once（一次性），不要猜测]`;
+    const ctxNote=buildContextNote(chatId);
     
     const r = await callDroidSDK(
       `${ctxNote}\n${prompt}`,
@@ -1101,7 +1193,7 @@ async function handleDocument(ctx) {
   const fileId = doc.file_id;
   const fileSize = doc.file_size || 0;
   const fileMime = doc.mime_type || mimeFromName(fileName);
-  const caption = ctx.message.caption || '';
+  const caption = stripBotAddressing(ctx.message.caption || '');
 
   console.log(`[FILE] ${uid} sent: ${fileName} (${(fileSize/1024).toFixed(1)}KB)`);
 
@@ -1155,7 +1247,7 @@ async function handleDocument(ctx) {
     }
 
     const cwd = getCwdForChat(chatId);
-    const r = await callDroidSDK(prompt, s, key, cwd, buildSdkFileOptions(fileBuffer, fileName, fileMime));
+    const r = await callDroidSDK(`${buildContextNote(chatId)}\n${prompt}`, s, key, cwd, buildSdkFileOptions(fileBuffer, fileName, fileMime));
     await sendReplyWithFiles(ctx, chatId, r, cwd);
 
   } catch (e) {
@@ -1188,7 +1280,7 @@ async function handleTelegramMedia(ctx, kind) {
 
   const fileId = media.file_id;
   const fileSize = media.file_size || 0;
-  const caption = ctx.message.caption || '';
+  const caption = stripBotAddressing(ctx.message.caption || '');
   const extByKind = { voice: '.ogg', audio: '.mp3', video: '.mp4', video_note: '.mp4' };
   const name = media.file_name || `telegram_${kind}_${Date.now()}${extByKind[kind] || '.bin'}`;
   const mime = media.mime_type || mimeFromName(name, kind === 'voice' ? 'audio/ogg' : 'application/octet-stream');
@@ -1216,7 +1308,7 @@ async function handleTelegramMedia(ctx, kind) {
       const transcript = await transcribeWithSiliconFlow(buffer, name, mime);
       console.log(`[ASR] ${kind} transcribed (${transcript.length} chars)`);
       const mediaLabel = kind === 'voice' ? '语音消息' : '音频文件';
-      const prompt = `${caption ? `用户附带说明：${caption}\n` : ''}用户发送了一段${mediaLabel}，硅基流动 ASR 转写内容如下：\n\n${transcript}\n\n请根据这段转写内容直接回复用户。如果内容像是在创建提醒、查询、执行任务，请按用户意图处理。`;
+      const prompt = `${buildContextNote(chatId)}\n${caption ? `用户附带说明：${caption}\n` : ''}用户发送了一段${mediaLabel}，硅基流动 ASR 转写内容如下：\n\n${transcript}\n\n请根据这段转写内容直接回复用户。如果内容像是在创建提醒、查询、执行任务，请按用户意图处理。`;
       const cwd = getCwdForChat(chatId);
       const r = await callDroidSDK(prompt, s, key, cwd);
       await sendReplyWithFiles(ctx, chatId, r, cwd);
@@ -1228,7 +1320,7 @@ async function handleTelegramMedia(ctx, kind) {
       : kind === 'audio'
         ? '请识别并分析这段音频内容，并根据内容回复用户。'
         : '请识别并分析这个视频内容，并根据内容回复用户。';
-    const prompt = `${caption ? caption + '\n' : ''}${taskText}\n媒体文件名: ${name}\n媒体 MIME: ${mime}\n服务器临时路径: ${tmpPath}`;
+    const prompt = `${buildContextNote(chatId)}\n${caption ? caption + '\n' : ''}${taskText}\n媒体文件名: ${name}\n媒体 MIME: ${mime}\n服务器临时路径: ${tmpPath}`;
     const cwd = getCwdForChat(chatId);
     const r = await callDroidSDK(prompt, s, key, cwd, buildSdkFileOptions(buffer, name, mime));
     await sendReplyWithFiles(ctx, chatId, r, cwd);
@@ -1295,15 +1387,19 @@ async function sendReplyWithFiles(ctx, chatId, text, cwd) {
 
 // ==================== 消息处理 ====================
 
-bot.on('text', async ctx => {
-  const uid=ctx.from.id, txt=ctx.message.text;
+async function handleDroidText(ctx, rawText) {
+  const uid=ctx.from.id, txt=stripBotAddressing(rawText);
   if (!isAllowed(uid)) return;
+  if (!txt) {
+    await ctx.reply(`请在命令后写要我处理的内容，例如：/ask@${BOT_USERNAME || 'bot'} 帮我总结这段话`);
+    return;
+  }
   const chatId=cid(ctx);
   const key = getSessionKey(uid, chatId);
   const s=getUserSession(uid, chatId);
   checkProcessingStuck(s, key);
   if (s.processing) { await ctx.reply('⏳ 上一个请求还在处理中...'); return; }
-  console.log(`[MSG] ${uid} (${ctx.from.username||'?'}) @ ${getLabelForChat(chatId)}: ${txt}`);
+  console.log(`[MSG] ${uid} (${ctx.from.username||'?'}) @ ${getLabelForChat(chatId)}: ${ctx.message.text}`);
 
   s.processing=true; s.processingSince=Date.now();
   const cwd=getCwdForChat(chatId);
@@ -1311,7 +1407,7 @@ bot.on('text', async ctx => {
   try {
     await ctx.sendChatAction('typing');
     typingInterval=setInterval(()=>ctx.sendChatAction('typing').catch(()=>{}), 5000);
-    const ctxNote=`[系统: 当前会话 chatId=${chatId} (${getLabelForChat(chatId)})；调用 remind-cli 时请加 --json；提醒类型默认规则：除非用户明确说了"每天/每周/每月"等周期词，否则一律用 --type once（一次性），不要猜测]`;
+    const ctxNote=buildContextNote(chatId);
     
     // Call via the SDK memory session!
     const r = await callDroidSDK(`${ctxNote}\n${txt}`, s, key, cwd);
@@ -1325,6 +1421,14 @@ bot.on('text', async ctx => {
     if (typingInterval) clearInterval(typingInterval);
     s.processing=false; s.processingSince=null; s.abortController=null;
   }
+}
+
+bot.command(['ask', 'droid'], async ctx => {
+  await handleDroidText(ctx, stripCommandAddressing(ctx.message.text, ['ask', 'droid']));
+});
+
+bot.on('text', async ctx => {
+  await handleDroidText(ctx, ctx.message.text);
 });
 
 bot.catch((err, ctx) => console.error('[BOT ERROR]', err));
@@ -1332,6 +1436,8 @@ bot.catch((err, ctx) => console.error('[BOT ERROR]', err));
 const TELEGRAM_COMMANDS = [
   { command: 'start', description: '开始使用' },
   { command: 'help', description: '查看帮助' },
+  { command: 'ask', description: '向 Droid 提问' },
+  { command: 'droid', description: '向 Droid 提问' },
   { command: 'new', description: '清空会话' },
   { command: 'session', description: '查看会话信息' },
   { command: 'model', description: '切换模型' },
@@ -1365,7 +1471,16 @@ console.log(`Timeout: ${DROID_TIMEOUT/1000}s`);
 console.log(`Allowed: ${ALLOWED_USERS?ALLOWED_USERS.join(', '):'All'}`);
 console.log('='.repeat(50));
 
-bot.telegram.setMyCommands(TELEGRAM_COMMANDS).catch(e => console.error('[COMMANDS] Failed:', e.message));
-bot.launch().then(()=>console.log('[STARTED]')).catch(e=>{console.error('[FAILED]',e.message);process.exit(1)});
+async function startBot() {
+  const me = await bot.telegram.getMe();
+  BOT_USERNAME = me.username.toLowerCase();
+  BOT_ID = me.id;
+  console.log(`Bot: @${me.username} (${me.id})`);
+  await bot.telegram.setMyCommands(TELEGRAM_COMMANDS).catch(e => console.error('[COMMANDS] Failed:', e.message));
+  await bot.launch();
+  console.log('[STARTED]');
+}
+
+startBot().catch(e=>{console.error('[FAILED]',e.message);process.exit(1)});
 process.once('SIGINT', ()=>bot.stop('SIGINT'));
 process.once('SIGTERM', ()=>bot.stop('SIGTERM'));

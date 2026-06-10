@@ -1,11 +1,84 @@
-[SESSION] Loaded 0 session(s) from file
+[SESSION] Loaded 3 session(s)
+[REMINDER] Loaded 2 reminder(s)
+[REMINDER] Checker started (every 60s)
 ==================================================
-Telegram + Droid CLI Bot
+Telegram + Droid Bot (SDK version)
 ==================================================
-Model: custom:minimax-m2.7
-Droid: /root/.local/bin/droid
-CWD: /root
-Timeout: 120s
-Allowed Users: All
+Model: custom:minimax-m3
+Droid: SDK Managed via PATH (/home/qinc/.local/bin)
+Private CWD: /home/qinc
+Group <GROUP_CHAT_ID_SHORT> -> <GROUP_CWD> (家庭)
+Group <GROUP_CHAT_ID> -> <GROUP_CWD> (家庭)
+Timeout: 300s
+Allowed: 5989118323
 ==================================================
-[FAILED] 409: Conflict: terminated by other getUpdates request; make sure that only one bot instance is running
+[MEDIA] 5989118323 sent voice: telegram_voice_1781089898397.ogg (6.5KB, audio/ogg)
+(node:17774) ExperimentalWarning: buffer.File is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[ASR] voice transcribed (13 chars)
+[DROID SDK] Resuming SDK session 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 for 5989118323_5989118323
+[DROID SDK] Streaming turn in 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 ...
+[MEDIA] 5989118323 sent voice: telegram_voice_1781090080754.ogg (13.6KB, audio/ogg)
+[ASR] voice transcribed (16 chars)
+[DROID SDK] Streaming turn in 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 ...
+[MEDIA] 5989118323 sent voice: telegram_voice_1781090224775.ogg (85.3KB, audio/ogg)
+[ASR] voice transcribed (62 chars)
+[DROID SDK] Streaming turn in 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 ...
+[MEDIA] 5989118323 sent voice: telegram_voice_1781090271812.ogg (46.0KB, audio/ogg)
+[ASR] voice transcribed (36 chars)
+[DROID SDK] Streaming turn in 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 ...
+[MSG] 5989118323 (Peter0912q) @ 工作: 问你一个问题，我把你还有另外一个智能体，3 个智能体，都拉到这个 telegram 工作群里了，请问改如何的配置你们的角色和工作范围，他在群沟通交流，感觉会很乱，提示词上下会弄错，请你帮我找一下 github 项目上专门做这个多智能体协作的项目，看到他们的经验，给我一些建议
+[DROID SDK] Streaming turn in 54cf0e6f-fdba-40bd-ae43-0fc10bccbda9 ...
+[REPLY] 5989118323 @ 工作: 我来帮你找一下 GitHub 上多智能体协作的优秀项目，并给你一些配置建议。找到了不少优秀项目，让我再深入看几个最相关的：我找到了很多有价值的项目。让我再深入看几个最相关的：我有了非常充分的素材。让我...
+[STARTED]
+[SESSION] Loaded 3 session(s)
+[REMINDER] Loaded 2 reminder(s)
+[REMINDER] Checker started (every 60s)
+==================================================
+Telegram + Droid Bot (SDK version)
+==================================================
+Model: custom:minimax-m3
+Droid: SDK Managed via PATH (/home/qinc/.local/bin)
+Private CWD: /home/qinc
+Group <GROUP_CHAT_ID_SHORT> -> <GROUP_CWD> (家庭)
+Group <GROUP_CHAT_ID> -> <GROUP_CWD> (家庭)
+Timeout: 300s
+Allowed: 5989118323
+==================================================
+Bot: @GoshenCraftsbot (8678629467)
+[STARTED]
+[SESSION] Loaded 3 session(s)
+[REMINDER] Loaded 2 reminder(s)
+[REMINDER] Checker started (every 60s)
+==================================================
+Telegram + Droid Bot (SDK version)
+==================================================
+Model: custom:minimax-m3
+Droid: SDK Managed via PATH (/home/qinc/.local/bin)
+Private CWD: /home/qinc
+Group <GROUP_CHAT_ID_SHORT> -> <GROUP_CWD> (家庭)
+Group <GROUP_CHAT_ID> -> <GROUP_CWD> (家庭)
+Timeout: 300s
+Allowed: 5989118323
+==================================================
+Bot: @GoshenCraftsbot (8678629467)
+[STARTED]
+[SESSION] Loaded 3 session(s)
+[REMINDER] Loaded 2 reminder(s)
+[REMINDER] Checker started (every 60s)
+==================================================
+Telegram + Droid Bot (SDK version)
+==================================================
+Model: custom:minimax-m3
+Droid: SDK Managed via PATH (/home/qinc/.local/bin)
+Private CWD: /home/qinc
+Group <GROUP_CHAT_ID_SHORT> -> <GROUP_CWD> (家庭)
+Group <GROUP_CHAT_ID> -> <GROUP_CWD> (家庭)
+Timeout: 300s
+Allowed: 5989118323
+==================================================
+Bot: @GoshenCraftsbot (8678629467)
+[MSG] 5989118323 (Peter0912q) @ 工作: @GoshenCraftsbot 你好
+[DROID SDK] Creating new SDK session for 5989118323_-1003734877585
+[DROID SDK] Streaming turn in 58f81ff5-f57a-4041-bbba-a1693252fe6e ...
+[REPLY] 5989118323 @ 工作: 你好！有什么可以帮你的吗？...

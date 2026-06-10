@@ -1,15 +1,31 @@
 {
   "<CHAT_ID>_<CHAT_ID>": {
-    "sessionId": "<SESSION_ID>",
-    "model": "custom:minimax-m2.7",
+    "sessionId": null,
+    "model": "custom:minimax-m3",
     "autoLevel": "high",
     "useSpec": false,
     "useMission": false,
     "reasoning": null
   },
   "<CHAT_ID>_<GROUP_CHAT_ID>": {
-    "sessionId": "<SESSION_ID>",
-    "model": "custom:minimax-m2.7",
+    "sessionId": null,
+    "model": "custom:minimax-m3",
+    "autoLevel": "high",
+    "useSpec": false,
+    "useMission": false,
+    "reasoning": null
+  },
+  "5989118323_5989118323": {
+    "sessionId": "54cf0e6f-fdba-40bd-ae43-0fc10bccbda9",
+    "model": "custom:minimax-m3",
+    "autoLevel": "high",
+    "useSpec": false,
+    "useMission": false,
+    "reasoning": null
+  },
+  "5989118323_-1003734877585": {
+    "sessionId": "58f81ff5-f57a-4041-bbba-a1693252fe6e",
+    "model": "custom:minimax-m3",
     "autoLevel": "high",
     "useSpec": false,
     "useMission": false,
